@@ -51,9 +51,27 @@ jobs:
       - name: Build packages and bootstrap (aarch64)
         working-directory: tp
         run: |
+          set -o pipefail
           EXTRA="${{ inputs.extra_packages }}"
           ./scripts/run-docker.sh ./scripts/build-bootstraps.sh \
-            --architectures aarch64 --add "$EXTRA"
+            --architectures aarch64 --add "$EXTRA" 2>&1 | tee "$GITHUB_WORKSPACE/build.log" | tail -n 300
+
+      - name: Error summary (only on failure)
+        if: failure()
+        run: |
+          echo "=== lines in build.log: $(wc -l < build.log) ==="
+          echo "=== error-like lines ==="
+          grep -n -i -E "error:|\\*\\*\\* |failed|fatal|no such file|cannot|undefined reference|no space left" build.log | tail -n 40 || true
+          echo "=== last 60 lines ==="
+          tail -n 60 build.log
+          df -h /
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
 
       - name: Collect full bootstrap
         run: |
