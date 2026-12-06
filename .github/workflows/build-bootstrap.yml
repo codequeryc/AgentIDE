@@ -62,7 +62,7 @@ jobs:
           cp "$ZIP" agent-bootstrap-aarch64.zip
           rm -f "$ZIP"
 
-      - name: Build minimal bootstrap (same packages, no extras: fast)
+      - name: "Build minimal bootstrap (same packages, no extras, fast)"
         working-directory: tp
         run: ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
 
