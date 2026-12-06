@@ -1,0 +1,95 @@
+# Builds the agent's own Linux prefix (bash, java, git, aapt2 ...) for the package name
+# com.personal.freellm, using termux-packages' fork support, and publishes it as a release asset
+# named agent-bootstrap-aarch64.zip (what LinuxEnv.install() downloads).
+#
+# NOT TESTED: written from termux-packages' fork instructions. termux-packages changes its scripts
+# often, so if a step fails read the log and compare with
+#   https://github.com/termux/termux-packages/wiki  (search: "Building bootstraps" / forks).
+# Expect a long run: openjdk-17 is compiled from source (can take several hours).
+# If it exceeds the 6 h job limit, first run it WITHOUT openjdk-17 (extra_packages input) to
+# check everything else, then add openjdk-17 back.
+name: build-bootstrap
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_name:
+        description: Android applicationId of the app
+        default: com.personal.freellm
+      extra_packages:
+        description: Extra packages added on top of the default bootstrap (comma separated)
+        default: openjdk-17,aapt2,git,unzip,zip
+
+permissions:
+  contents: write
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          large-packages: false
+
+      - name: Checkout termux-packages
+        uses: actions/checkout@v4
+        with:
+          repository: termux/termux-packages
+          path: tp
+
+      - name: Set package name
+        working-directory: tp
+        run: |
+          PKG="${{ inputs.package_name }}"
+          # newer scripts: TERMUX_APP__PACKAGE_NAME, older: TERMUX_APP_PACKAGE
+          sed -i -E "s/^(TERMUX_APP__PACKAGE_NAME=).*/\1\"$PKG\"/; s/^(TERMUX_APP_PACKAGE=).*/\1\"$PKG\"/" scripts/properties.sh
+          grep -n "PACKAGE_NAME\|TERMUX_APP_PACKAGE" scripts/properties.sh | head
+
+      - name: Build packages and bootstrap (aarch64)
+        working-directory: tp
+        run: |
+          EXTRA="${{ inputs.extra_packages }}"
+          ./scripts/run-docker.sh ./scripts/build-bootstraps.sh \
+            --architectures aarch64 --add "$EXTRA"
+
+      - name: Collect full bootstrap
+        run: |
+          ZIP=$(find tp -maxdepth 3 -name 'bootstrap-aarch64.zip' | head -1)
+          test -n "$ZIP" || { echo "bootstrap zip not found"; find tp -maxdepth 3 -name '*.zip'; exit 1; }
+          cp "$ZIP" agent-bootstrap-aarch64.zip
+          rm -f "$ZIP"
+
+      - name: Build minimal bootstrap (same packages, no extras: fast)
+        working-directory: tp
+        run: ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
+
+      - name: Collect minimal bootstrap
+        run: |
+          ZIP=$(find tp -maxdepth 3 -name 'bootstrap-aarch64.zip' | head -1)
+          test -n "$ZIP" || { echo "minimal zip not found"; exit 1; }
+          cp "$ZIP" agent-bootstrap-minimal-aarch64.zip
+
+      - name: Summary
+        run: |
+          ls -lh agent-bootstrap*.zip
+          ls -lh agent-bootstrap-aarch64.zip
+          unzip -l agent-bootstrap-aarch64.zip | grep -E ' bin/bash| bin/aapt2|jvm/' | head
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-bootstrap
+          path: |
+            agent-bootstrap-aarch64.zip
+            agent-bootstrap-minimal-aarch64.zip
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bootstrap-${{ github.run_number }}
+          name: Bootstrap ${{ github.run_number }}
+          files: |
+            agent-bootstrap-aarch64.zip
+            agent-bootstrap-minimal-aarch64.zip
